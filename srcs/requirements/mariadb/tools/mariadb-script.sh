@@ -64,7 +64,7 @@ if [ ! -d "/var/lib/mysql/mysql" ]; then
 		sleep 0.5
 	done
 
-	mariadb --bind-address=0.0.0.0 --port=3306 -u root --socket=/run/mysqld/mysqld.sock <<-EOF
+	mariadbd --bind-address=0.0.0.0 --port=3306 -u root --socket=/run/mysqld/mysqld.sock <<-EOF
 
 	DELETE USER FROM mysql.user WHERE User = '';
 	ALTER USER 'root'@'localhost' IDENTIFIED BY '${MYSQL_ROOT_PASSWORD}';
