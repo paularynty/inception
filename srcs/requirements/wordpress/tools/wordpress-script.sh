@@ -1,48 +1,98 @@
 #!/bin/sh
 
+set -u
+
 echo "Setting up WordPress..."
 echo "memory_limit = 512M" >> /etc/php83/php.ini
 
 cd /var/www/html
 
-echo "Downloading WordPress client (WP-CLI) and remaining wp-cli.phar to wp..."
-wget -q https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar -O /usr/local/bin/wp || { echo "Failed to download wp-cli.phar"; exit 1; }
+if [ ! -f index.php ]; then
+    wget https://wordpress.org/latest.tar.gz
+    tar xfz latest.tar.gz --strip-components=1
+    rm -f latest.tar.gz
+fi
 
-chmod +x /usr/local/bin/wp
+INIT_FLAG="/var/www/html/.wp_initialized"
 
-echo "Checking if MariaDB is running before proceeding with WordPress setup..."
-mariadb-admin ping --protocol=tcp --host=mariadb -u $WORDPRESS_DATABASE_USER --password=$WORDPRESS_DATABASE_USER_PASSWORD --wait=300
+# --------------------------------------------------------
+# Load database credentials securely from Docker secrets
+# --------------------------------------------------------
+if [ -n "${WORDPRESS_DB_PASSWORD_FILE:-}" ]; then
+    WORDPRESS_DATABASE_PASSWORD=$(cat "$WORDPRESS_DB_PASSWORD_FILE" | tr -d '\n')
+fi
 
-if [ ! -f /var/www/html/wp-config.php ]; then
-	echo "Downloading, installing and configuring WordPress files (core essentials)..."
-	wp core download --allow-root
+WORDPRESS_DATABASE_USER="${WORDPRESS_DATABASE_USER:-wordpress}"
+WORDPRESS_DATABASE_NAME="${WORDPRESS_DATABASE_NAME:-wordpress}"
+WORDPRESS_DB_HOST="${WORDPRESS_DB_HOST:-mariadb}"
 
-	wp config create \
-		--dbname=$WORDPRESS_DATABASE_NAME \
-		--dbuser=$WORDPRESS_DATABASE_USER \
-		--dbpass=$WORDPRESS_DATABASE_USER_PASSWORD \
-		--dbhost=mariadb \
-		--force
+# --------------------------------------------------------
+# Ensure WP-CLI is installed
+# --------------------------------------------------------
+if [ ! -x /usr/local/bin/wp ]; then
+    echo "Downloading WP-CLI..."
+    wget -q https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar -O /usr/local/bin/wp
+    chmod +x /usr/local/bin/wp
+fi
 
-	wp core install --url="$DOMAIN_NAME" --title="$WORDPRESS_TITLE" \
-		--admin_user="$WORDPRESS_ADMIN" \
-		--admin_password="$WORDPRESS_ADMIN_PASSWORD" \
-		--admin_email="$WORDPRESS_ADMIN_EMAIL" \
-		--allow-root \
-		--skip-email \
-		--path=/var/www/html
+echo "Waiting for MariaDB to be ready..."
+until mysql -h mariadb -u"$WORDPRESS_DATABASE_USER" -p"$WORDPRESS_DATABASE_PASSWORD" -e "SELECT 1;" >/dev/null 2>&1; do
+    echo "MariaDB is unavailable - sleeping..."
+    sleep 2
+done
+echo "MariaDB is up - continuing."
 
-	echo "Creating WordPress user..."
-	wp user create \
-		--allow-root \
-		$WORDPRESS_USER $WORDPRESS_USER_EMAIL \
-		--user_pass=$WORDPRESS_USER_PASSWORD
+# --------------------------------------------------------
+# WordPress setup (ignore errors to ensure PHP-FPM starts)
+# --------------------------------------------------------
+if [ ! -f "$INIT_FLAG" ]; then
+    echo "Downloading and configuring WordPress..."
+    {
+        wp core download --allow-root
 
+        wp config create \
+            --dbname="$WORDPRESS_DATABASE_NAME" \
+            --dbuser="$WORDPRESS_DATABASE_USER" \
+            --dbpass="$WORDPRESS_DATABASE_PASSWORD" \
+            --dbhost="mariadb" \
+	    --path=/var/www/html \
+	    --skip-check \
+            --force \
+            --allow-root
+
+	CONFIG_PATH="/var/www/html/wp-config.php"
+  	if ! grep -q "WP_HOME" "$CONFIG_PATH"; then
+    		sed -i "/\/\* That's all, stop editing! Happy publishing. \*\//i define('WP_HOME', 'https://prynty.42.fr');\ndefine('WP_SITEURL', 'https://prynty.42.fr');" "$CONFIG_PATH"
+  	fi
+
+	until wp db check --path=/var/www/html > /dev/null 2>&1; do
+		echo "Waiting for MariaDB to be ready..."
+		sleep 2
+	done
+
+        wp core install \
+            --url="https://prynty.42.fr" \
+            --title="$WORDPRESS_TITLE" \
+            --admin_user="$WORDPRESS_ADMIN" \
+            --admin_password="$WORDPRESS_ADMIN_PASSWORD" \
+            --admin_email="$WORDPRESS_ADMIN_EMAIL" \
+            --allow-root \
+            --path=/var/www/html
+
+        wp user create \
+            --allow-root \
+            "${WORDPRESS_USER:-user}" "${WORDPRESS_USER_EMAIL:-user@example.com}" \
+            --user_pass="${WORDPRESS_USER_PASSWORD:-password}" \
+	    --path=/var/www/html
+
+	touch "$INIT_FLAG"
+
+    } || echo "Warning: WordPress setup failed, continuing to start PHP-FPM..."
 else
-	echo "Already downloaded, installed and configured WordPress."
+    echo "WordPress already installed."
 fi
 
 chown -R www-data:www-data /var/www/html
 
-echo "Running PHP-FPM in the foreground (to prevent the container from stopping)..."
-php-fpm83 -F
+echo "Starting PHP-FPM in the foreground..."
+exec php-fpm83 -F
