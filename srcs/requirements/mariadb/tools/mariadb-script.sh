@@ -22,13 +22,28 @@ echo "Setting up MariaDB directory..."
 mkdir -p "$DATADIR" /run/mysqld
 chown -R mysql:mysql "$DATADIR" /run/mysqld
 
-# Clean up stale PID or socket files BEFORE starting MariaDB
+# --------------------------------------------------------
+# Sanity check for missing system tables
+# --------------------------------------------------------
+if [ -f "$INIT_FLAG" ] && [ ! -d "$DATADIR/mysql" ]; then
+    echo "⚠️  Detected missing system tables in $DATADIR."
+    echo "    This usually happens when the data volume is empty or corrupted."
+    echo "    Reinitializing MariaDB system tables..."
+    rm -rf "$DATADIR"/*
+    mariadb-install-db --user=mysql --datadir="$DATADIR" > /dev/null
+    echo "    ✅ System tables recreated successfully."
+fi
 
+# --------------------------------------------------------
+# Clean up any stale PID or socket files BEFORE starting MariaDB
+# --------------------------------------------------------
 echo "Cleaning up any stale MariaDB PID or socket files..."
 rm -f /var/lib/mysql/*.pid "$SOCKET_PATH"
 
+# --------------------------------------------------------
+# First-time initialization logic
+# --------------------------------------------------------
 if [ ! -f "$INIT_FLAG" ]; then
-
     echo "Initializing MariaDB system tables..."
     mariadb-install-db --user=mysql --datadir="$DATADIR" > /dev/null
     
@@ -41,21 +56,28 @@ if [ ! -f "$INIT_FLAG" ]; then
         timeout=$((timeout - 1))
         if [ $timeout -eq 0 ]; then
             echo "Temporary MariaDB socket never appeared!" >&2
-	    kill "$!"
+            kill "$!"
             exit 1
         fi
         sleep 1
     done
 
     # Wait for temporary server startup
-    while ! mariadb-admin --socket="$SOCKET_PATH" ping &>/dev/null ; do
-	echo "Pinging MariaDB..."
+    while ! mariadb-admin --socket="$SOCKET_PATH" ping &>/dev/null; do
+        echo "Pinging MariaDB..."
         sleep 1
     done
 
     echo "Creating WordPress database and user..."
     mariadb --socket="$SOCKET_PATH" -u root <<-EOSQL
-        DELETE FROM mysql.user WHERE User='';
+	
+	# Remove anonymous users
+	DELETE FROM mysql.user WHERE User='';
+
+	# Set root password and disable unix_socket authentication
+	ALTER USER 'root'@'localhost' IDENTIFIED BY '${MARIADB_ROOT_PASSWORD}';
+
+	# Create WordPress DB and user
         CREATE DATABASE IF NOT EXISTS \`${WORDPRESS_DATABASE_NAME}\`;
         CREATE USER IF NOT EXISTS '${WORDPRESS_DATABASE_USER}'@'%' IDENTIFIED BY '${WORDPRESS_DATABASE_PASSWORD}';
         GRANT ALL PRIVILEGES ON \`${WORDPRESS_DATABASE_NAME}\`.* TO '${WORDPRESS_DATABASE_USER}'@'%';
@@ -67,12 +89,14 @@ EOSQL
     wait "$!" 2>/dev/null || true
 
     touch "$INIT_FLAG"
-    echo "Successfully completed initial MariaDB setup."
+    echo "✅ Successfully completed initial MariaDB setup."
 else
     echo "MariaDB is already installed. Database and users are configured."
 fi
 
-# ✅ Clean up again just in case
+# --------------------------------------------------------
+# Final cleanup before main startup
+# --------------------------------------------------------
 echo "Cleaning up any stale MariaDB PID or socket files (final check)..."
 rm -f /var/lib/mysql/*.pid "$SOCKET_PATH"
 

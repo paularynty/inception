@@ -1,3 +1,74 @@
+services:
+  mariadb:
+    build:
+      context: ./requirements/mariadb
+    container_name: mariadb
+    env_file: .env
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mariadb_root_password                                                                                                    
+      WORDPRESS_DATABASE_PASSWORD_FILE: /run/secrets/wordpress_database_password
+    healthcheck:
+      test: ["CMD", "sh", "-c", "mariadb-admin ping --socket=/run/mysqld/mysqld.sock -u root --password=$(cat /run/secrets/mariadb_root_password)"]                     
+      interval: 10s                                                                                                                                                     
+      timeout: 5s                                                                                                                                                       
+      retries: 5                                                                                                                                                        
+      start_period: 60s
+    networks:
+      - network
+    restart: on-failure
+    secrets:
+      - mariadb_root_password                   
+      - wordpress_database_password
+    volumes:
+      - mariadb:/var/lib/mysql
+    
+  wordpress:                                    
+    build:
+      context: ./requirements/wordpress
+    container_name: wordpress                      
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      WORDPRESS_DB_HOST: mariadb:3306                                           
+      WORDPRESS_DB_NAME: ${WORDPRESS_DATABASE_NAME}                                                                                                
+      WORDPRESS_DB_USER: ${WORDPRESS_DATABASE_USER}                             
+      WORDPRESS_DATABASE_PASSWORD_FILE: /run/secrets/wordpress_database_password
+      WORDPRESS_ADMIN_PASSWORD_FILE: /run/secrets/wordpress_admin_password      
+    healthcheck:                                                                
+      test: ["CMD", "test", "-f", "/var/www/html/wp-login.php"]                                                                                    
+      interval: 10s                                                             
+      timeout: 5s                                                               
+      retries: 50
+    image: wordpress:6.7.2
+    networks:                                   
+      - network                                 
+    restart: on-failure
+    secrets:                                                                                                                                       
+      - wordpress_database_password             
+      - wordpress_admin_password
+      - wordpress_user_password
+    volumes:
+      - wordpress:/var/www/html
+
+  nginx:
+    build:                                         
+      context: ./requirements/nginx                                                                                                                
+    container_name: nginx                                                                                                                          
+    depends_on:                                                                                                                                    
+      wordpress:                                                                                                                                   
+        condition: service_healthy                                                                                                                 
+    env_file: .env                                                                                                                                 
+    image: nginx:1.26.2                                                                                                                            
+    networks:                                                                                                                                      
+      - network                                                                                                                                    
+    ports:                                                                                                                                         
+      - "443:443"                                                                                                                                  
+    restart: on-failure  
+    volumes:                                                                                                                                       
+      - wordpress:/var/www/html
+
 volumes:
   mariadb:
     name: mariadb
@@ -5,14 +76,14 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: /home/prynty/data/mariadb
+      device: ${DATA_PATH}/mariadb
   wordpress:
     name: wordpress
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /home/prynty/data/wordpress
+      device: ${DATA_PATH}/wordpress
 
 networks:
   network:
@@ -21,72 +92,10 @@ networks:
 
 secrets:
   mariadb_root_password:
-    file: ./secrets/mariadb_root_password.txt
+    file: ../secrets/mariadb_root_password.txt
   wordpress_database_password:
-    file: ./secrets/wordpress_database_password.txt
-
-services:
-  mariadb:
-    container_name: mariadb
-    restart: unless-stopped
-    build: ./requirements/mariadb
-    image: inception-mariadb
-    env_file: .env
-    volumes:
-      - mariadb:/var/lib/mysql
-    networks:
-      - network
-    secrets:
-      - mariadb_root_password
-      - wordpress_database_password
-    healthcheck:
-      test: ["CMD", "sh", "-c", "mariadb-admin ping --socket=/run/mysqld/mysqld.sock -u root --password=$(cat /run/secrets/mariadb_root_password)"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 60s
-    environment:
-      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mariadb_root_password
-      WORDPRESS_DATABASE_PASSWORD_FILE: /run/secrets/wordpress_database_password
-
-  wordpress:
-    container_name: wordpress
-    restart: unless-stopped
-    build: ./requirements/wordpress
-    image: wordpress:6.7.2
-    env_file: .env
-    networks:
-      - network
-    volumes:
-      - wordpress:/var/www/html
-    depends_on:
-      mariadb:
-        condition: service_healthy
-    secrets:
-      - wordpress_database_password
-    environment:
-      WORDPRESS_DB_HOST: mariadb:3306
-      WORDPRESS_DB_NAME: ${WORDPRESS_DATABASE_NAME}
-      WORDPRESS_DB_USER: ${WORDPRESS_DATABASE_USER}
-      WORDPRESS_DB_PASSWORD_FILE: /run/secrets/wordpress_database_password
-    healthcheck:
-      test: ["CMD", "test", "-f", "/var/www/html/wp-login.php"]
-      interval: 10s
-      timeout: 5s
-      retries: 50
-
-  nginx:
-    container_name: nginx
-    restart: unless-stopped
-    build: ./requirements/nginx
-    image: nginx:1.26.2
-    env_file: .env
-    depends_on:
-      wordpress:
-        condition: service_healthy
-    networks:
-      - network
-    ports:
-      - "443:443"
-    volumes:
-      - wordpress:/var/www/html
+    file: ../secrets/wordpress_database_password.txt
+  wordpress_admin_password:
+    file: ../secrets/wordpress_admin_password.txt
+  wordpress_user_password:
+    file: ../secrets/wordpress_user_password.txt

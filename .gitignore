@@ -1,0 +1,8 @@
+srcs/.env
+secrets/
+
+data/
+
+.DS_Store
+.vscode
+*.swp

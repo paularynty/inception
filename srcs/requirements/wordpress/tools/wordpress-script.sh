@@ -18,9 +18,18 @@ INIT_FLAG="/var/www/html/.wp_initialized"
 # --------------------------------------------------------
 # Load database credentials securely from Docker secrets
 # --------------------------------------------------------
-if [ -n "${WORDPRESS_DB_PASSWORD_FILE:-}" ]; then
-    WORDPRESS_DATABASE_PASSWORD=$(cat "$WORDPRESS_DB_PASSWORD_FILE" | tr -d '\n')
+if [ -n "${WORDPRESS_DATABASE_PASSWORD_FILE:-}" ]; then
+    WORDPRESS_DATABASE_PASSWORD=$(cat "$WORDPRESS_DATABASE_PASSWORD_FILE" | tr -d '\n')
 fi
+
+if [ -n "${WORDPRESS_ADMIN_PASSWORD_FILE:-}" ]; then
+    WORDPRESS_ADMIN_PASSWORD=$(cat "$WORDPRESS_ADMIN_PASSWORD_FILE" | tr -d '\n')
+fi
+
+if [ -n "${WORDPRESS_USER_PASSWORD_FILE:-}" ]; then
+    WORDPRESS_USER_PASSWORD=$(cat "$WORDPRESS_USER_PASSWORD_FILE" | tr -d '\n')
+fi
+
 
 WORDPRESS_DATABASE_USER="${WORDPRESS_DATABASE_USER:-wordpress}"
 WORDPRESS_DATABASE_NAME="${WORDPRESS_DATABASE_NAME:-wordpress}"
@@ -73,7 +82,7 @@ if [ ! -f "$INIT_FLAG" ]; then
         wp core install \
             --url="https://prynty.42.fr" \
             --title="$WORDPRESS_TITLE" \
-            --admin_user="$WORDPRESS_ADMIN" \
+            --admin_user="$WORDPRESS_ADMIN_USER" \
             --admin_password="$WORDPRESS_ADMIN_PASSWORD" \
             --admin_email="$WORDPRESS_ADMIN_EMAIL" \
             --allow-root \
